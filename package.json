@@ -6,7 +6,7 @@
   "description": "MeowScope — Feline bioacoustic meow analyzer for temperament & approximate meaning",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && cp server.mjs dist/server.mjs",
+    "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
