@@ -59,6 +59,7 @@ export class MicrophoneCapture {
   private vadSpeaking = false;
   private vadSilenceMs = 0;
   private vadSpeechMs = 0;
+  private vadTotalMs = 0;
   private noiseFloor = 0.012;
   private rafId: number | null = null;
 
@@ -70,6 +71,7 @@ export class MicrophoneCapture {
 
   public setAutoDetect(enabled: boolean): void {
     this.autoDetect = enabled;
+    this.chunks = [];
     this.resetVad();
   }
 
@@ -83,6 +85,7 @@ export class MicrophoneCapture {
     this.vadSpeaking = false;
     this.vadSilenceMs = 0;
     this.vadSpeechMs = 0;
+    this.vadTotalMs = 0;
   }
 
   public async start(autoDetect = false): Promise<number> {
@@ -97,62 +100,67 @@ export class MicrophoneCapture {
       );
     }
 
-    // Disable browser voice-DSP so high-pitched cat meows, trills, and hisses are preserved intact
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
+    try {
+      // Disable browser voice-DSP so high-pitched cat meows, trills, and hisses are preserved intact
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
 
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new AudioCtx();
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new AudioCtx();
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume();
+      }
+      this.sampleRate = this.ctx.sampleRate;
+
+      this.source = this.ctx.createMediaStreamSource(this.stream);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.analyser.smoothingTimeConstant = 0.72;
+
+      this.processor = this.ctx.createScriptProcessor(2048, 1, 1);
+      this.muteGain = this.ctx.createGain();
+      this.muteGain.gain.value = 0;
+
+      this.processor.onaudioprocess = (ev) => {
+        if (!this.running) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input.length);
+        copy.set(input);
+
+        // Compute chunk RMS
+        let sumSq = 0;
+        for (let i = 0; i < copy.length; i++) {
+          sumSq += copy[i] * copy[i];
+        }
+        const rms = Math.sqrt(sumSq / copy.length);
+        this.callbacks.onLevel?.(rms);
+
+        if (this.autoDetect) {
+          this.processVadChunk(copy, rms);
+        } else {
+          this.chunks.push(copy);
+        }
+      };
+
+      this.source.connect(this.analyser);
+      this.source.connect(this.processor);
+      this.processor.connect(this.muteGain);
+      this.muteGain.connect(this.ctx.destination);
+
+      this.running = true;
+      this.pumpVisualizer();
+      return this.sampleRate;
+    } catch (err) {
+      await this.stop();
+      throw err;
     }
-    this.sampleRate = this.ctx.sampleRate;
-
-    this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 1024;
-    this.analyser.smoothingTimeConstant = 0.72;
-
-    this.processor = this.ctx.createScriptProcessor(2048, 1, 1);
-    this.muteGain = this.ctx.createGain();
-    this.muteGain.gain.value = 0;
-
-    this.processor.onaudioprocess = (ev) => {
-      if (!this.running) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      const copy = new Float32Array(input.length);
-      copy.set(input);
-
-      // Compute chunk RMS
-      let sumSq = 0;
-      for (let i = 0; i < copy.length; i++) {
-        sumSq += copy[i] * copy[i];
-      }
-      const rms = Math.sqrt(sumSq / copy.length);
-      this.callbacks.onLevel?.(rms);
-
-      if (this.autoDetect) {
-        this.processVadChunk(copy, rms);
-      } else {
-        this.chunks.push(copy);
-      }
-    };
-
-    this.source.connect(this.analyser);
-    this.source.connect(this.processor);
-    this.processor.connect(this.muteGain);
-    this.muteGain.connect(this.ctx.destination);
-
-    this.running = true;
-    this.pumpVisualizer();
-    return this.sampleRate;
   }
 
   private processVadChunk(chunk: Float32Array, rms: number): void {
@@ -171,10 +179,12 @@ export class MicrophoneCapture {
         this.vadSpeaking = true;
         this.vadActiveChunks = [...this.vadRing];
         this.vadSpeechMs = chunkMs;
+        this.vadTotalMs = chunkMs;
         this.vadSilenceMs = 0;
       }
     } else {
       this.vadActiveChunks.push(chunk);
+      this.vadTotalMs += chunkMs;
       const holdThresh = Math.max(0.012, this.noiseFloor * 2.1);
 
       if (rms >= holdThresh) {
@@ -184,13 +194,20 @@ export class MicrophoneCapture {
         this.vadSilenceMs += chunkMs;
       }
 
-      // Trigger analysis after 360ms pause or max 3.8s burst
-      if ((this.vadSilenceMs >= 360 && this.vadSpeechMs >= 160) || this.vadSpeechMs >= 3800) {
+      // Trigger analysis after 360ms pause, 3.8s speech, or 5.0s total buffered burst
+      if (
+        (this.vadSilenceMs >= 360 && this.vadSpeechMs >= 160) ||
+        this.vadSpeechMs >= 3800 ||
+        (this.vadTotalMs >= 5000 && this.vadSpeechMs >= 160)
+      ) {
         const merged = mergeChunks(this.vadActiveChunks);
         this.resetVad();
         this.callbacks.onAutoMeowCaptured?.(merged, this.sampleRate);
-      } else if (this.vadSilenceMs >= 420 && this.vadSpeechMs < 160) {
-        // Ignore brief click/knock
+      } else if (
+        (this.vadSilenceMs >= 420 && this.vadSpeechMs < 160) ||
+        this.vadTotalMs >= 5000
+      ) {
+        // Ignore brief click/knock or prolonged sub-threshold noise
         this.resetVad();
       }
     }

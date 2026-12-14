@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { HistoryEntry } from '../audio/types';
 
@@ -14,12 +15,14 @@ export function HistoryPanel({
   onDeleteEntry,
   onClearAll,
 }: HistoryPanelProps) {
-  const filtered = entries.filter((e) => e.catId === activeCatId);
-  const shown = filtered.length > 0 ? filtered : entries;
+  const [scope, setScope] = useState<'active' | 'all'>('all');
+  const activeCount = entries.filter((e) => e.catId === activeCatId).length;
+  const shown =
+    scope === 'active' ? entries.filter((e) => e.catId === activeCatId) : entries;
 
   return (
     <section className="rounded-2xl border border-slate-800/90 bg-[#141b24]/95 p-5 shadow-xl">
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-base font-semibold text-slate-100">
             Vocalization Log
@@ -28,21 +31,51 @@ export function HistoryPanel({
             Recent meow analyses saved locally in your browser
           </p>
         </div>
-        {entries.length > 0 && (
-          <button
-            type="button"
-            onClick={onClearAll}
-            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 transition hover:border-rose-500/40 hover:text-rose-200"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Clear All
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {entries.length > 0 && (
+            <div className="flex rounded-lg border border-slate-700/80 bg-[#0d1117] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setScope('all')}
+                className={`rounded-md px-2 py-0.5 font-medium transition ${
+                  scope === 'all'
+                    ? 'bg-slate-800 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                All ({entries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('active')}
+                className={`rounded-md px-2 py-0.5 font-medium transition ${
+                  scope === 'active'
+                    ? 'bg-slate-800 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Active Cat ({activeCount})
+              </button>
+            </div>
+          )}
+          {entries.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearAll}
+              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 transition hover:border-rose-500/40 hover:text-rose-200"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear All
+            </button>
+          )}
+        </div>
       </div>
 
       {shown.length === 0 ? (
         <p className="rounded-xl border border-slate-800 bg-[#0d1117]/70 p-4 text-center text-xs text-slate-400">
-          No vocalizations logged yet. Record a meow or run a synthesized sample above.
+          {entries.length > 0 && scope === 'active'
+            ? 'No vocalizations logged for the active cat yet. Switch to All to see other profiles.'
+            : 'No vocalizations logged yet. Record a meow or run a synthesized sample above.'}
         </p>
       ) : (
         <div className="space-y-2 max-h-80 overflow-y-auto pr-1">

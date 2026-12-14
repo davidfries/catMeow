@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { BookOpen, FlaskConical, ShieldAlert, X } from 'lucide-react';
 
 interface ResearchModalProps {
@@ -5,9 +6,26 @@ interface ResearchModalProps {
 }
 
 export function ResearchModal({ onClose }: ResearchModalProps) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#141b24] p-5 shadow-2xl sm:p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Feline Bioacoustics and Research Behind MeowScope"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#141b24] p-5 shadow-2xl sm:p-6"
+      >
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <BookOpen className="h-5 w-5 text-teal-400" />
@@ -18,6 +36,7 @@ export function ResearchModal({ onClose }: ResearchModalProps) {
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close modal"
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
           >
             <X className="h-5 w-5" />

@@ -64,7 +64,8 @@ function applyBandpass(
   q: number
 ): Float32Array {
   const out = new Float32Array(signal.length);
-  const w0 = (2 * Math.PI * centerHz) / sampleRate;
+  const safeCenter = Math.min(centerHz, sampleRate * 0.45);
+  const w0 = (2 * Math.PI * safeCenter) / sampleRate;
   const alpha = Math.sin(w0) / (2 * q);
   const b0 = alpha;
   const b1 = 0;
@@ -312,8 +313,9 @@ export function encodeWavBlob(pcm: Float32Array, sampleRate: number): Blob {
   view.setUint32(16, 16, true); // PCM chunk size
   view.setUint16(20, 1, true); // PCM format
   view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
+  const sr = Math.max(1, Math.round(sampleRate));
+  view.setUint32(24, sr, true);
+  view.setUint32(28, sr * 2, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   writeStr(36, 'data');

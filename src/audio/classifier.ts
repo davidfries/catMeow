@@ -384,7 +384,9 @@ function computeTemperament(
   if (topIntent === 'content' || (valence >= 70 && arousal < 45)) {
     archetype = 'Serene & Affectionate';
     summary =
-      'Low-frequency 26 Hz rhythmic pulses and soft spectral balance point to calm contentment and trust.';
+      vType === 'purr' || f.purrScore >= 0.35
+        ? 'Low-frequency 26 Hz rhythmic pulses and soft spectral balance point to calm contentment and trust.'
+        : 'Gentle harmonic resonance and low vocal tension point to calm comfort and affectionate trust.';
   } else if (valence >= 62 && arousal >= 55) {
     archetype = 'Warm & Interactive';
     summary =
@@ -422,7 +424,11 @@ function buildEvidence(f: AcousticFeatures, vType: VocalizationType): EvidenceIt
       metric: 'Voicing Ratio',
       value: `${Math.round(f.voicedRatio * 100)}% voiced`,
       interpretation:
-        'Predominantly unvoiced airflow noise rather than periodic vocal fold vibration — classic hiss signature.',
+        vType === 'hiss'
+          ? 'Predominantly unvoiced airflow noise rather than periodic vocal fold vibration — classic hiss signature.'
+          : vType === 'purr'
+          ? 'Low-frequency continuous purr rumble falls below standard feline F₀ tracking range.'
+          : 'Mostly unvoiced or weak periodic signal — breathy vocalization or low signal-to-noise ratio.',
     });
   } else {
     items.push({

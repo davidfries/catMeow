@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -26,6 +26,12 @@ export function AnalysisDashboard({
   const [selectedOtherIntent, setSelectedOtherIntent] = useState<IntentId>(
     result.intents[1]?.id ?? 'food_demand'
   );
+
+  // Keep alternative intent selector aligned with the current clip's runner-up intent
+  useEffect(() => {
+    const fallback = result.intents[1]?.id ?? 'food_demand';
+    setSelectedOtherIntent(fallback);
+  }, [result.features, result.primaryIntent.id, result.intents]);
 
   const { features, temperament, primaryIntent, intents, evidence, bodyLanguage } = result;
 
@@ -104,7 +110,7 @@ export function AnalysisDashboard({
             {taughtIntentForCurrent && (
               <span className="inline-flex items-center gap-1 rounded-md bg-teal-500/15 px-2 py-0.5 text-[11px] font-medium text-teal-300">
                 <Check className="h-3 w-3" />
-                Saved as {INTENT_CATALOG[taughtIntentForCurrent].label}
+                Saved as {INTENT_CATALOG[taughtIntentForCurrent]?.label ?? taughtIntentForCurrent}
               </span>
             )}
           </div>

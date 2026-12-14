@@ -45,47 +45,85 @@ export function AcousticCanvas({
   const [viewMode, setViewMode] = useState<'spectrogram' | 'waveform'>('spectrogram');
   const [isPlaying, setIsPlaying] = useState(false);
   const [playProgress, setPlayProgress] = useState(0);
+  const [canvasResizeTick, setCanvasResizeTick] = useState(0);
 
   useEffect(() => {
     setIsPlaying(false);
     setPlayProgress(0);
   }, [audioUrl]);
 
-  // Playback progress animation
+  // Pause playback cleanly if recording starts
+  useEffect(() => {
+    if (isRecording && audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+  }, [isRecording]);
+
+  // Redraw canvas crisply on container resize
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      setCanvasResizeTick((t) => t + 1);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
+
+  // Playback progress animation synced to trimmed active vocalization window
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    let raf: number;
+    let raf: number | null = null;
+    const stopRaf = () => {
+      if (raf !== null) {
+        cancelAnimationFrame(raf);
+        raf = null;
+      }
+    };
+
     const tick = () => {
       if (audio.duration && Number.isFinite(audio.duration)) {
-        setPlayProgress(audio.currentTime / audio.duration);
+        if (features && features.activeEndSec > features.activeStartSec) {
+          const activeDur = Math.max(0.05, features.activeEndSec - features.activeStartSec);
+          setPlayProgress((audio.currentTime - features.activeStartSec) / activeDur);
+        } else {
+          setPlayProgress(audio.currentTime / audio.duration);
+        }
       }
       if (!audio.paused && !audio.ended) {
         raf = requestAnimationFrame(tick);
+      } else {
+        raf = null;
       }
     };
 
     const onPlay = () => {
       setIsPlaying(true);
+      stopRaf();
       raf = requestAnimationFrame(tick);
     };
-    const onPause = () => setIsPlaying(false);
+    const onPause = () => {
+      setIsPlaying(false);
+      stopRaf();
+    };
     const onEnded = () => {
       setIsPlaying(false);
       setPlayProgress(0);
+      stopRaf();
     };
 
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('ended', onEnded);
     return () => {
-      cancelAnimationFrame(raf);
+      stopRaf();
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
     };
-  }, [audioUrl]);
+  }, [audioUrl, features]);
 
   // Draw Spectrogram / Waveform / Live Spectrum
   useEffect(() => {
@@ -181,26 +219,43 @@ export function AcousticCanvas({
       const contour = features.f0Contour;
       if (contour.length > 0) {
         ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         ctx.strokeStyle = '#2dd4bf';
         ctx.shadowColor = 'rgba(45, 212, 191, 0.75)';
         ctx.shadowBlur = 6;
 
         let drawing = false;
+        let runLen = 0;
+        let lastX = 0;
+        let lastY = 0;
         ctx.beginPath();
         for (let i = 0; i < contour.length; i++) {
           const pt = contour[i];
           if (pt.f0Hz === null || pt.f0Hz > maxHz) {
+            if (drawing && runLen === 1) {
+              ctx.lineTo(lastX + 0.5, lastY);
+            }
             drawing = false;
+            runLen = 0;
             continue;
           }
-          const x = padLeft + (pt.timeSec / Math.max(0.05, features.durationSec)) * plotW;
+          const normX = Math.max(0, Math.min(1, pt.timeSec / Math.max(0.05, features.durationSec)));
+          const x = padLeft + normX * plotW;
           const y = padTop + plotH - (pt.f0Hz / maxHz) * plotH;
           if (!drawing) {
             ctx.moveTo(x, y);
             drawing = true;
+            runLen = 1;
           } else {
             ctx.lineTo(x, y);
+            runLen++;
           }
+          lastX = x;
+          lastY = y;
+        }
+        if (drawing && runLen === 1) {
+          ctx.lineTo(lastX + 0.5, lastY);
         }
         ctx.stroke();
         ctx.shadowBlur = 0;
@@ -273,13 +328,15 @@ export function AcousticCanvas({
     }
 
     ctx.restore();
-  }, [features, viewMode, isRecording, liveBins, playProgress]);
+  }, [features, viewMode, isRecording, liveBins, playProgress, canvasResizeTick]);
 
   const togglePlayback = () => {
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
-      void audio.play();
+      void audio.play().catch(() => {
+        setIsPlaying(false);
+      });
     } else {
       audio.pause();
     }
@@ -302,27 +359,25 @@ export function AcousticCanvas({
         </div>
 
         <div className="flex items-center gap-2">
+          {audioUrl && <audio ref={audioRef} src={audioUrl} className="hidden" />}
           {audioUrl && !isRecording && (
-            <>
-              <audio ref={audioRef} src={audioUrl} className="hidden" />
-              <button
-                type="button"
-                onClick={togglePlayback}
-                className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25"
-              >
-                {isPlaying ? (
-                  <>
-                    <Pause className="h-3.5 w-3.5" />
-                    <span>Pause</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5" />
-                    <span>Play Clip</span>
-                  </>
-                )}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={togglePlayback}
+              className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25"
+            >
+              {isPlaying ? (
+                <>
+                  <Pause className="h-3.5 w-3.5" />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Play Clip</span>
+                </>
+              )}
+            </button>
           )}
 
           <div className="flex rounded-lg border border-slate-700/80 bg-[#0d1117] p-0.5 text-xs">

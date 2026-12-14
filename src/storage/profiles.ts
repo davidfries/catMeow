@@ -1,3 +1,4 @@
+import { INTENT_CATALOG } from '../audio/classifier';
 import type {
   AcousticFeatures,
   AnalysisResult,
@@ -6,6 +7,61 @@ import type {
   HistoryEntry,
   IntentId,
 } from '../audio/types';
+
+const VALID_INTENTS = new Set<string>(Object.keys(INTENT_CATALOG));
+
+function isValidPrototype(raw: unknown): raw is CalibrationPrototype {
+  if (!raw || typeof raw !== 'object') return false;
+  const p = raw as Partial<CalibrationPrototype>;
+  return (
+    typeof p.id === 'string' &&
+    typeof p.intentId === 'string' &&
+    VALID_INTENTS.has(p.intentId) &&
+    Array.isArray(p.mfccMean) &&
+    p.mfccMean.every((v) => typeof v === 'number' && Number.isFinite(v)) &&
+    typeof p.f0MedianHz === 'number' &&
+    Number.isFinite(p.f0MedianHz) &&
+    typeof p.durationSec === 'number' &&
+    Number.isFinite(p.durationSec) &&
+    typeof p.contourSlopeStPerSec === 'number' &&
+    Number.isFinite(p.contourSlopeStPerSec)
+  );
+}
+
+function sanitizeProfile(raw: unknown): CatProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<CatProfile>;
+  if (typeof p.id !== 'string' || !p.id.trim() || typeof p.name !== 'string' || !p.name.trim()) {
+    return null;
+  }
+  return {
+    id: p.id,
+    name: p.name,
+    breed: typeof p.breed === 'string' ? p.breed : undefined,
+    notes: typeof p.notes === 'string' ? p.notes : undefined,
+    createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+    prototypes: Array.isArray(p.prototypes) ? p.prototypes.filter(isValidPrototype) : [],
+  };
+}
+
+function isValidHistoryEntry(raw: unknown): raw is HistoryEntry {
+  if (!raw || typeof raw !== 'object') return false;
+  const e = raw as Partial<HistoryEntry>;
+  return (
+    typeof e.id === 'string' &&
+    typeof e.timestamp === 'string' &&
+    typeof e.catId === 'string' &&
+    typeof e.catName === 'string' &&
+    typeof e.primaryIntentLabel === 'string' &&
+    typeof e.vocalizationLabel === 'string' &&
+    typeof e.confidence === 'number' &&
+    Number.isFinite(e.confidence) &&
+    typeof e.durationSec === 'number' &&
+    Number.isFinite(e.durationSec) &&
+    typeof e.f0MedianHz === 'number' &&
+    Number.isFinite(e.f0MedianHz)
+  );
+}
 
 const PROFILES_KEY = 'meowscope.profiles.v1';
 const ACTIVE_PROFILE_KEY = 'meowscope.activeProfileId.v1';
@@ -38,13 +94,21 @@ export function loadProfiles(): CatProfile[] {
       saveProfiles(def);
       return def;
     }
-    const parsed = JSON.parse(raw) as CatProfile[];
-    if (!Array.isArray(parsed) || parsed.length === 0) {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
       const def = [createDefaultProfile()];
       saveProfiles(def);
       return def;
     }
-    return parsed;
+    const sanitized = parsed
+      .map(sanitizeProfile)
+      .filter((p): p is CatProfile => p !== null);
+    if (sanitized.length === 0) {
+      const def = [createDefaultProfile()];
+      saveProfiles(def);
+      return def;
+    }
+    return sanitized;
   } catch {
     return [createDefaultProfile()];
   }
@@ -109,8 +173,8 @@ export function loadHistory(): HistoryEntry[] {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as HistoryEntry[];
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(isValidHistoryEntry) : [];
   } catch {
     return [];
   }

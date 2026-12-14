@@ -153,28 +153,38 @@ export function CaptureStudio({
           <div
             onDragOver={(e) => {
               e.preventDefault();
-              setIsDragging(true);
+              if (!isBusy) setIsDragging(true);
             }}
-            onDragLeave={() => setIsDragging(false)}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setIsDragging(false);
+              }
+            }}
             onDrop={(e) => {
               e.preventDefault();
               setIsDragging(false);
+              if (isBusy) return;
               const file = e.dataTransfer.files?.[0];
               if (file) onUploadFile(file);
             }}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!isBusy) fileInputRef.current?.click();
+            }}
             role="button"
-            tabIndex={0}
+            tabIndex={isBusy ? -1 : 0}
+            aria-disabled={isBusy}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (!isBusy && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 fileInputRef.current?.click();
               }
             }}
-            className={`flex h-[106px] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-3 text-center transition ${
-              isDragging
-                ? 'border-amber-400 bg-amber-500/10'
-                : 'border-slate-700 bg-[#0d1117]/60 hover:border-amber-500/50 hover:bg-[#0d1117]'
+            className={`flex h-[106px] flex-col items-center justify-center rounded-xl border border-dashed px-3 text-center transition ${
+              isBusy
+                ? 'cursor-not-allowed border-slate-800 bg-[#0d1117]/40 opacity-60'
+                : isDragging
+                ? 'cursor-pointer border-amber-400 bg-amber-500/10'
+                : 'cursor-pointer border-slate-700 bg-[#0d1117]/60 hover:border-amber-500/50 hover:bg-[#0d1117]'
             }`}
           >
             <Upload className="mb-1.5 h-5 w-5 text-amber-400" />

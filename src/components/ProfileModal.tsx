@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Cat, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { INTENT_CATALOG } from '../audio/classifier';
 import type { CatProfile, IntentId } from '../audio/types';
@@ -26,6 +26,14 @@ export function ProfileModal({
   const [breed, setBreed] = useState('');
   const [notes, setNotes] = useState('');
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -36,8 +44,17 @@ export function ProfileModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#141b24] p-5 shadow-2xl sm:p-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cat Profiles and Personalized Vocabulary"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#141b24] p-5 shadow-2xl sm:p-6"
+      >
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <Cat className="h-5 w-5 text-amber-400" />
@@ -48,6 +65,7 @@ export function ProfileModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close modal"
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -145,7 +163,7 @@ export function ProfileModal({
                         key={id}
                         className="rounded-md border border-teal-500/30 bg-teal-500/10 px-2 py-0.5 text-[11px] text-teal-200"
                       >
-                        {INTENT_CATALOG[id].label}: {n}
+                        {INTENT_CATALOG[id]?.label ?? id}: {n}
                       </span>
                     ))}
                   </div>

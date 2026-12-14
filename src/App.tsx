@@ -37,7 +37,7 @@ import {
 export function App() {
   const [profiles, setProfiles] = useState<CatProfile[]>(() => loadProfiles());
   const [activeProfileId, setActiveProfileId] = useState<string>(() =>
-    loadActiveProfileId(loadProfiles())
+    loadActiveProfileId(profiles)
   );
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
 
@@ -60,22 +60,39 @@ export function App() {
   const [showResearchModal, setShowResearchModal] = useState(false);
 
   const micRef = useRef<MicrophoneCapture | null>(null);
+  const micBusyRef = useRef(false);
+  const unmountedRef = useRef(false);
+  const autoDetectRef = useRef(autoDetect);
   const timerRef = useRef<number | null>(null);
   const prevAudioUrlRef = useRef<string | null>(null);
+  const taughtProtoIdRef = useRef<string | null>(null);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0],
     [profiles, activeProfileId]
   );
 
-  // Cleanup object URLs
+  // Keep latest autoDetect value accessible during async mic startup
   useEffect(() => {
+    autoDetectRef.current = autoDetect;
+  }, [autoDetect]);
+
+  // Cleanup object URLs, timers, and active microphone stream on unmount
+  useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       if (prevAudioUrlRef.current) {
         URL.revokeObjectURL(prevAudioUrlRef.current);
+        prevAudioUrlRef.current = null;
       }
       if (timerRef.current) {
         clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+      if (micRef.current) {
+        void micRef.current.stop();
+        micRef.current = null;
       }
     };
   }, []);
@@ -98,6 +115,7 @@ export function App() {
       setCurrentResult(result);
       setActiveSourceLabel(sourceLabel);
       setTaughtIntentForCurrent(null);
+      taughtProtoIdRef.current = null;
 
       const entry = createHistoryEntry(result, targetProfile, sourceLabel);
       setHistory((prev) => {
@@ -109,6 +127,11 @@ export function App() {
     [activeProfile]
   );
 
+  const analyzePcmRef = useRef(analyzePcm);
+  useEffect(() => {
+    analyzePcmRef.current = analyzePcm;
+  }, [analyzePcm]);
+
   // Re-run classification cleanly when switching cat profiles on an existing clip
   const handleSelectProfile = (id: string) => {
     setActiveProfileId(id);
@@ -117,6 +140,7 @@ export function App() {
     if (nextProf && currentFeatures) {
       setCurrentResult(classifyMeow(currentFeatures, nextProf.prototypes));
       setTaughtIntentForCurrent(null);
+      taughtProtoIdRef.current = null;
     }
   };
 
@@ -126,6 +150,9 @@ export function App() {
     const features = extractAcousticFeatures(initial.pcm, initial.sampleRate);
     const result = classifyMeow(features, activeProfile.prototypes);
     const url = URL.createObjectURL(encodeWavBlob(initial.pcm, initial.sampleRate));
+    if (prevAudioUrlRef.current) {
+      URL.revokeObjectURL(prevAudioUrlRef.current);
+    }
     prevAudioUrlRef.current = url;
     setAudioUrl(url);
     setCurrentFeatures(features);
@@ -159,36 +186,50 @@ export function App() {
   };
 
   const handleToggleRecord = async () => {
+    if (micBusyRef.current) return;
+    micBusyRef.current = true;
     setMicError(null);
-    if (isRecording && micRef.current) {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      setIsRecording(false);
-      setLiveLevel(0);
-      setLiveBins(null);
-
-      const { pcm, sampleRate } = await micRef.current.stop();
-      micRef.current = null;
-      if (!autoDetect && pcm.length > sampleRate * 0.12) {
-        analyzePcm(pcm, sampleRate, 'Live Mic Recording');
-      } else if (!autoDetect) {
-        setMicError('Recording was too short — hold record for at least half a second.');
-      }
-      return;
-    }
+    setIsBusy(true);
 
     try {
+      if (isRecording && micRef.current) {
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        setIsRecording(false);
+        setLiveLevel(0);
+        setLiveBins(null);
+
+        const activeCapture = micRef.current;
+        micRef.current = null;
+        const { pcm, sampleRate } = await activeCapture.stop();
+        if (!autoDetectRef.current && pcm.length > sampleRate * 0.12) {
+          analyzePcmRef.current(pcm, sampleRate, 'Live Mic Recording');
+        } else if (!autoDetectRef.current) {
+          setMicError('Recording was too short — hold record for at least half a second.');
+        }
+        return;
+      }
+
       const capture = new MicrophoneCapture({
         onLevel: (rms) => setLiveLevel(rms),
         onFrequencyData: (bins) => setLiveBins(bins),
         onAutoMeowCaptured: (pcm, sr) => {
-          analyzePcm(pcm, sr, 'Auto-Detected Meow');
+          analyzePcmRef.current(pcm, sr, 'Auto-Detected Meow');
         },
         onError: (msg) => setMicError(msg),
       });
-      await capture.start(autoDetect);
+      const initialAutoDetect = autoDetectRef.current;
+      await capture.start(initialAutoDetect);
+      if (unmountedRef.current) {
+        await capture.stop();
+        return;
+      }
+      // Sync in case user toggled Auto-Detect while permission prompt was open
+      if (autoDetectRef.current !== initialAutoDetect) {
+        capture.setAutoDetect(autoDetectRef.current);
+      }
       micRef.current = capture;
       setIsRecording(true);
       setRecordingSeconds(0);
@@ -202,6 +243,9 @@ export function App() {
           ? `Microphone error: ${err.message}. Try uploading an audio file or using a synthesized preset.`
           : 'Microphone access denied.'
       );
+    } finally {
+      micBusyRef.current = false;
+      setIsBusy(false);
     }
   };
 
@@ -215,11 +259,22 @@ export function App() {
   const handleTeachIntent = (intentId: IntentId) => {
     if (!currentFeatures) return;
     const proto = buildCalibrationPrototype(currentFeatures, intentId);
-    const updatedProfiles = profiles.map((p) =>
-      p.id === activeProfile.id
-        ? { ...p, prototypes: [...p.prototypes, proto] }
-        : p
-    );
+    const existingProtoId = taughtProtoIdRef.current;
+    const updatedProfiles = profiles.map((p) => {
+      if (p.id !== activeProfile.id) return p;
+      const nextProtos = existingProtoId
+        ? p.prototypes.map((item) => (item.id === existingProtoId ? { ...proto, id: existingProtoId } : item))
+        : [...p.prototypes, proto];
+      // If existingProtoId wasn't found (e.g. after reset), append
+      const hasProto = existingProtoId ? nextProtos.some((item) => item.id === existingProtoId) : true;
+      return {
+        ...p,
+        prototypes: hasProto ? nextProtos : [...p.prototypes, proto],
+      };
+    });
+    if (!existingProtoId) {
+      taughtProtoIdRef.current = proto.id;
+    }
     setProfiles(updatedProfiles);
     saveProfiles(updatedProfiles);
 
@@ -238,6 +293,7 @@ export function App() {
     if (currentFeatures) {
       setCurrentResult(classifyMeow(currentFeatures, newProf.prototypes));
       setTaughtIntentForCurrent(null);
+      taughtProtoIdRef.current = null;
     }
   };
 
@@ -253,6 +309,8 @@ export function App() {
       if (currentFeatures) {
         setCurrentResult(classifyMeow(currentFeatures, next[0].prototypes));
       }
+      setTaughtIntentForCurrent(null);
+      taughtProtoIdRef.current = null;
     }
   };
 
@@ -263,6 +321,7 @@ export function App() {
     if (id === activeProfile.id && currentFeatures) {
       setCurrentResult(classifyMeow(currentFeatures, []));
       setTaughtIntentForCurrent(null);
+      taughtProtoIdRef.current = null;
     }
   };
 

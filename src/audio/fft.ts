@@ -3,8 +3,9 @@
  */
 
 export function nextPowerOfTwo(n: number): number {
+  if (!Number.isFinite(n) || n <= 1) return 1;
   let p = 1;
-  while (p < n) p <<= 1;
+  while (p < n && p < 0x40000000) p <<= 1;
   return p;
 }
 

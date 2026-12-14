@@ -320,7 +320,7 @@ function countEnergyBursts(rmsFrames: number[], hopSec: number): number {
   let bursts = 0;
   let inBurst = false;
   let lastPeakIdx = -minSpacingFrames;
-  let localMinSincePeak = 1;
+  let localMinSincePeak = 0;
 
   for (let i = 0; i < env.length; i++) {
     const v = env[i];
@@ -433,7 +433,7 @@ export function extractAcousticFeatures(
   rawPcm: Float32Array,
   sampleRate: number
 ): AcousticFeatures {
-  const safeSr = Number.isFinite(sampleRate) && sampleRate > 8000 ? sampleRate : 44100;
+  const safeSr = Number.isFinite(sampleRate) && sampleRate >= 8000 ? sampleRate : 44100;
   const totalDurationSec = rawPcm.length / safeSr;
 
   if (rawPcm.length < 256) {
@@ -531,7 +531,7 @@ export function extractAcousticFeatures(
   const filterbank = buildMelFilterbank(safeSr, frameSize, 26, 80);
   const numBins = (frameSize >> 1) + 1;
   const hzPerBin = safeSr / frameSize;
-  const specMaxHz = 5500;
+  const specMaxHz = Math.min(5500, safeSr / 2);
   const specMaxBin = Math.min(numBins - 1, Math.ceil(specMaxHz / hzPerBin));
   const targetSpecBins = 96;
 
@@ -668,6 +668,10 @@ export function extractAcousticFeatures(
       if (s < mn) mn = s;
       if (s > mx) mx = s;
     }
+    if (mn > mx) {
+      mn = 0;
+      mx = 0;
+    }
     waveform.push({ min: mn, max: mx });
   }
 
@@ -777,8 +781,8 @@ function createEmptyFeatures(
     purrScore: 0,
     mfccMean: new Array(13).fill(0),
     spectrogram: [],
-    spectrogramMaxHz: 5500,
-    waveform: new Array(60).fill({ min: 0, max: 0 }),
+    spectrogramMaxHz: Math.min(5500, sampleRate / 2),
+    waveform: Array.from({ length: 60 }, () => ({ min: 0, max: 0 })),
     catVocalConfidence: 0.05,
     signalWarning: warning,
   };
